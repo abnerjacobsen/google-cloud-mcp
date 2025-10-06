@@ -36,10 +36,11 @@ import {
 } from "./services/profiler/index.js";
 import { registerBillingService } from "./services/billing/index.js";
 import { registerPrompts } from "./prompts/index.js";
-import { initGoogleAuth, authClient } from "./utils/auth.js";
+import { initGoogleAuth } from "./utils/auth.js";
 import { registerResourceDiscovery } from "./utils/resource-discovery.js";
 import { registerProjectTools } from "./utils/project-tools.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { startHttpServer } from "./utils/http.js";
 import { logger } from "./utils/logger.js";
 
 // Load environment variables
@@ -268,42 +269,20 @@ async function main(): Promise<void> {
       );
     }
 
-    // Initialize stdio transport for Claude Desktop compatibility
-    logger.info("Initializing stdio transport for Claude Desktop");
-    const transport = new StdioServerTransport();
+    // Initialize streamable HTTP transport
+    logger.info("Initializing streamable HTTP transport");
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: undefined, // Using default session ID generator
+    });
+
+    // Connect the transport to the server
     await server.connect(transport);
 
+    // Start the HTTP server
+    const port = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
+    startHttpServer(transport, port);
+
     logger.info("Server started successfully and ready to handle requests");
-
-    // Keep the process alive and periodically check auth status
-    let heartbeatCount = 0;
-    setInterval(() => {
-      // Heartbeat to keep the process alive
-      heartbeatCount++;
-      if (process.env.DEBUG) {
-        logger.debug(`Server heartbeat #${heartbeatCount}`);
-      }
-
-      // Check auth status periodically, but not on every heartbeat to reduce load
-      // Only check auth every 5 heartbeats (approximately every 2.5 minutes)
-      if (!authClient && heartbeatCount % 5 === 0) {
-        logger.debug("Attempting delayed authentication check");
-        initGoogleAuth(false)
-          .then((auth) => {
-            if (auth && !authClient) {
-              logger.info(
-                "Google Cloud authentication initialized successfully (delayed)",
-              );
-            }
-          })
-          .catch((authError) => {
-            // Log but don't crash on auth errors
-            logger.debug(
-              `Delayed auth check failed: ${authError instanceof Error ? authError.message : String(authError)}`,
-            );
-          });
-      }
-    }, 30000);
   } catch (error) {
     // Log the error to stderr (won't interfere with stdio protocol)
     logger.error(
